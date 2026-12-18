@@ -504,6 +504,8 @@ function grade(q,r){
  if(q.k==='order')return[r.filter((v,i)=>v===i).length,q.o.length];
  if(q.k==='match')return[r.filter((v,i)=>v===i).length,q.L.length];
 }
+/* Невиконані завдання (автозавершення, час) рахуються як 0 балів із середнім максимумом завдання банку */
+const AVGM=B.reduce((a,q)=>a+grade(q,q.k==='multi'?[]:q.k==='order'?q.o.map(()=>-1):q.k==='match'?q.L.map(()=>null):-1)[1],0)/B.length;
 $('saveBtn').addEventListener('click',()=>{
  if(!S||S.done)return;
  if(saved){nextQ();return}
@@ -566,7 +568,7 @@ function finish(){
  if(!S||S.done)return;S.done=true;clearInterval(tick);LS.del('ist10w:active');
  $('warn').classList.add('hidden');
  try{if(document.fullscreenElement)document.exitFullscreen()}catch(e){}
- const pts=S.ans.reduce((a,x)=>a+x.p,0),max=S.ans.reduce((a,x)=>a+x.m,0)||1;
+ const pts=S.ans.reduce((a,x)=>a+x.p,0),miss=Math.max(0,S.n-S.ans.length),max=Math.round(S.ans.reduce((a,x)=>a+x.m,0)+miss*AVGM)||1;
  const pct=Math.round(pts/max*100),g=S.ans.length?Math.max(1,Math.round(pts/max*12)):1;
  const tp={};for(const a of S.ans){const t=B[a.id].t;tp[t]=tp[t]||[0,0];tp[t][0]+=a.p;tp[t][1]+=a.m}
  const key=pkey(S.name,S.cls),prof=LS.get(key)||{st:{},lv:{}};prof.st=prof.st||{};prof.lv=prof.lv||{};
@@ -574,7 +576,7 @@ function finish(){
  if(S.mode==='ad')prof.lv[S.subj]=S.lvl;LS.set(key,prof);
  const d=new Date(),ds=d.toLocaleDateString('uk-UA')+' '+d.toLocaleTimeString('uk-UA',{hour:'2-digit',minute:'2-digit'});
  const endWhy=S.end==='viol'?'Тест завершено автоматично через порушення':S.end==='time'?'Час вичерпано':'Тест завершено';
- const code=enc({ts:Date.now(),n:S.name,c:S.cls,s:S.subj,tt:S.top||'all',m:S.mode,q:S.ans.length,of:S.n,pts,max,p:pct,g,v:S.viol,vl:S.vlog,e:S.end||'ok',d:ds,lv:S.lvl,tp});
+ const code=enc({ts:Date.now(),n:S.name,c:S.cls,s:S.subj,tt:S.top||'all',m:S.mode,q:S.ans.length,of:S.n,pts,max,fx:1,p:pct,g,v:S.viol,vl:S.vlog,e:S.end||'ok',d:ds,lv:S.lvl,tp});
  S.code=code;
  {const k=S.top||'all',r=LS.get(DK(k))||{};LS.set(DK(k),{...r,n:S.name,c:S.cls,d:ds,code})}
  show('vRes');
@@ -608,6 +610,7 @@ $('tBack').addEventListener('click',()=>show('vStart'));
 $('tGo').addEventListener('click',()=>{
  const codes=$('tIn').value.match(/WH10\.[A-Za-z0-9+/=]+\.[a-z0-9]+/g)||[];
  rows=codes.map(c=>{const r=dec(c);return r?{...r.o,ok:r.ok}:null}).filter(Boolean);
+ rows.forEach(r=>{if(r.q<r.of&&r.max&&!r.fx){const mx=Math.round(r.max+(r.of-r.q)*AVGM);if(mx>r.max){r.og=r.g;r.max=mx;r.p=Math.round(r.pts/mx*100);r.g=r.q?Math.max(1,Math.round(r.pts/mx*12)):1;r.fixd=true}}});
  if(!rows.length){$('tTab').innerHTML='';$('tSum').innerHTML='<span class="pill">Кодів не знайдено</span>';return}
  const nk=r=>String(r.n).toLowerCase().replace(/[’'ʼ`]/g,'').split(/\s+/).filter(Boolean).sort().join(' ')+'|'+String(r.c).toLowerCase().replace(/[\s-]/g,'')+'|'+(r.tt||'all');
  const seen=new Set(),uniq=[];rows=rows.filter(r=>{const k=JSON.stringify([r.ts,r.n,r.d,r.pts]);if(seen.has(k))return false;seen.add(k);return true});
@@ -616,7 +619,7 @@ $('tGo').addEventListener('click',()=>{
  const okr=rows.filter(r=>r.ok&&!r.rep),avg=okr.length?(okr.reduce((a,r)=>a+r.g,0)/okr.length).toFixed(1):'—';
  $('tSum').innerHTML=['Робіт: '+rows.length,'Повторних спроб: '+rows.filter(r=>r.rep).length,'Середня оцінка: '+avg,'З порушеннями: '+rows.filter(r=>r.v>0).length].map(x=>'<span class="pill">'+esc(x)+'</span>').join('');
  const weakOf=r=>Object.entries(r.tp||{}).filter(([t,v])=>v[1]&&v[0]/v[1]<.6).map(([t])=>T[t]||t).join('; ');
- $('tTab').innerHTML='<thead><tr><th>Учень</th><th>Клас</th><th>Тема</th><th>Оцінка</th><th>%</th><th>Порушення</th><th>Слабкі теми</th><th>Дата</th></tr></thead><tbody>'+rows.map(r=>'<tr><td>'+esc(r.n)+(r.ok?'':' <span class="bad">(код змінено)</span>')+(r.rep?' <span class="bad">(повторна спроба — не зараховується)</span>':'')+'</td><td>'+esc(r.c)+'</td><td>'+esc(topName(r.tt))+'</td><td><b>'+esc(r.g)+'</b></td><td>'+esc(r.p)+'%</td><td'+(r.v?' class="bad"':'')+'>'+esc(r.v)+(r.e==='viol'?' (автозавершено)':'')+'</td><td>'+esc(weakOf(r))+'</td><td>'+esc(r.d)+'</td></tr>').join('')+'</tbody>';
+ $('tTab').innerHTML='<thead><tr><th>Учень</th><th>Клас</th><th>Тема</th><th>Оцінка</th><th>%</th><th>Порушення</th><th>Слабкі теми</th><th>Дата</th></tr></thead><tbody>'+rows.map(r=>'<tr><td>'+esc(r.n)+(r.ok?'':' <span class="bad">(код змінено)</span>')+(r.rep?' <span class="bad">(повторна спроба — не зараховується)</span>':'')+'</td><td>'+esc(r.c)+'</td><td>'+esc(topName(r.tt))+'</td><td><b>'+esc(r.g)+'</b>'+(r.fixd&&r.og!=r.g?'<br><small class="bad">перераховано (було '+esc(r.og)+'): виконано '+esc(r.q)+' з '+esc(r.of)+'</small>':(r.q<r.of?'<br><small>виконано '+esc(r.q)+' з '+esc(r.of)+'</small>':''))+'</td><td>'+esc(r.p)+'%</td><td'+(r.v?' class="bad"':'')+'>'+esc(r.v)+(r.e==='viol'?' (автозавершено)':'')+'</td><td>'+esc(weakOf(r))+'</td><td>'+esc(r.d)+'</td></tr>').join('')+'</tbody>';
 });
 $('tCsv').addEventListener('click',e=>{
  if(!rows.length)return;
