@@ -89,6 +89,7 @@ label.f{display:block;font-weight:600;margin-bottom:6px}
    <li>Кожен тест можна пройти лише один раз. Повторна спроба не зараховується.</li>
    <li>Тематичний тест — 25 завдань (40 хв), підсумковий — 30 завдань (45 хв).</li>
    <li>Завдання підбираються персонально: складність залежить від ваших відповідей, а теми, у яких ви помилялися раніше, трапляються частіше.</li>
+   <li>На кожне завдання є власний ліміт часу: 1 хв на завдання з однією відповіддю (+45 с, якщо є джерело чи ситуація), 2 хв — на завдання з трьома відповідями чи хронологію, 2,5 хв — на відповідність. Коли час вичерпано, відповідь зберігається автоматично в тому вигляді, у якому вона є. Учитель бачить, скільки часу ви витратили на кожне завдання.</li>
    <li>Відповідь зберігається один раз — змінити її або повернутися до попереднього завдання не можна.</li>
    <li>Копіювання тексту та контекстне меню вимкнено.</li>
   </ul>
@@ -102,6 +103,8 @@ label.f{display:block;font-weight:600;margin-bottom:6px}
 .pill.lv{background:var(--sun);color:#1b1400}
 .timer{font-family:Unbounded,sans-serif;font-size:18px}
 .timer.low{color:var(--bad)}
+.pill.tlow{background:var(--bad);color:#fff}
+.tm{font-size:12px;line-height:1.5}.tm summary{cursor:pointer;color:var(--blue2)}.tm .sus{color:var(--bad);font-weight:700}
 .prog{height:8px;background:var(--chip);border-radius:9px;overflow:hidden;margin-bottom:22px}
 .prog i{display:block;height:100%;background:var(--blue2);width:0;transition:width .3s}
 .qtopic{color:var(--mute);font-size:14px;margin-bottom:6px}
@@ -135,7 +138,7 @@ label.f{display:block;font-weight:600;margin-bottom:6px}
 </style>
 <section id="vTest" class="card hidden">
  <div class="qbar">
-  <div style="display:flex;gap:8px;flex-wrap:wrap"><span class="pill" id="qNum"></span><span class="pill lv" id="qLvl"></span><span class="pill" id="qViol"></span></div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap"><span class="pill" id="qNum"></span><span class="pill lv" id="qLvl"></span><span class="pill" id="qViol"></span><span class="pill" id="qTL" title="Час на це завдання"></span></div>
   <span class="timer" id="timer"></span>
  </div>
  <div class="prog"><i id="progBar"></i></div>
@@ -435,7 +438,7 @@ function pick(){
 function nextQ(){
  if(S.ans.length>=S.n){finish();return}
  const q=pick();if(!q){finish();return}
- S.cur=q.id;S.used.push(q.id);
+ S.cur=q.id;S.used.push(q.id);S.qt0=Date.now();
  if(q.k==='one'||q.k==='multi'||q.k==='order')S.sh[q.id]=shuf(range(q.o.length));
  if(q.k==='match')S.sh[q.id]=shuf(range(q.R.length));
  persist();renderQ();
@@ -506,19 +509,30 @@ function grade(q,r){
 }
 /* Невиконані завдання (автозавершення, час) рахуються як 0 балів із середнім максимумом завдання банку */
 const AVGM=B.reduce((a,q)=>a+grade(q,q.k==='multi'?[]:q.k==='order'?q.o.map(()=>-1):q.k==='match'?q.L.map(()=>null):-1)[1],0)/B.length;
+/* Ліміт часу на одне завдання (с) */
+const LIM=q=>q.k==='match'?150:(q.k==='multi'||q.k==='order')?120:60+(q.src?45:0);
+const mmss=x=>{x=Math.round(x);return Math.floor(x/60)+':'+String(x%60).padStart(2,'0')};
+function qLeft(){if(!S||S.cur===null||saved)return null;const q=B[S.cur];if(!S.qt0)S.qt0=Date.now();return Math.max(0,Math.round(LIM(q)-(Date.now()-S.qt0)/1000))}
+function qTick(){const l=qLeft(),el=$('qTL');if(l===null){el.textContent='';el.classList.remove('tlow');return}
+ el.textContent='⌛ Завдання: '+mmss(l);el.classList.toggle('tlow',l<=15);if(l<=0)doSave(true)}
 $('saveBtn').addEventListener('click',()=>{
  if(!S||S.done)return;
  if(saved){nextQ();return}
+ doSave(false);
+});
+function doSave(to){
+ if(!S||S.done||saved||S.cur===null)return;
  const q=B[S.cur],[p,m]=grade(q,resp);
- saved=true;S.ans.push({id:q.id,r:resp,p,m,l:q.l});S.cur=null;
+ const sec=Math.min(LIM(q),Math.round((Date.now()-(S.qt0||Date.now()))/1000));
+ saved=true;S.ans.push({id:q.id,r:resp,p,m,l:q.l,s:sec,to:to?1:0});S.cur=null;S.qt0=null;qTick();
  const f=p/m;S.lvlPath.push(S.lvl);
  if(S.mode==='ad'){if(f>=.75)S.lvl=Math.min(3,S.lvl+1);else if(f<.5)S.lvl=Math.max(2,S.lvl-1)}
  persist();
  $('qBox').classList.add('locked');if(q.k==='year')$('yrIn').disabled=true;
- $('saveNote').className='saved';$('saveNote').textContent='✓ Відповідь збережено';
+ $('saveNote').className='saved';$('saveNote').textContent=to?'⌛ Час на завдання вичерпано — відповідь збережено автоматично':'✓ Відповідь збережено';
  $('saveBtn').textContent=S.ans.length>=S.n?'Завершити тест':'Наступне завдання →';$('saveBtn').disabled=false;
  $('progBar').style.width=(S.ans.length/S.n*100)+'%';
-});
+}
 
 /* ===== Таймер ===== */
 function startTimer(){
@@ -527,7 +541,8 @@ function startTimer(){
   const left=Math.max(0,Math.round(S.dur-(Date.now()-S.t0)/1000));
   $('timer').textContent='⏱ '+Math.floor(left/60)+':'+String(left%60).padStart(2,'0');
   $('timer').classList.toggle('low',left<60);
-  if(left<=0){S.end='time';finish()}};
+  if(left<=0){S.end='time';finish();return}
+  qTick()};
  f();tick=setInterval(f,1000);
 }
 
@@ -576,21 +591,21 @@ function finish(){
  if(S.mode==='ad')prof.lv[S.subj]=S.lvl;LS.set(key,prof);
  const d=new Date(),ds=d.toLocaleDateString('uk-UA')+' '+d.toLocaleTimeString('uk-UA',{hour:'2-digit',minute:'2-digit'});
  const endWhy=S.end==='viol'?'Тест завершено автоматично через порушення':S.end==='time'?'Час вичерпано':'Тест завершено';
- const code=enc({ts:Date.now(),n:S.name,c:S.cls,s:S.subj,tt:S.top||'all',m:S.mode,q:S.ans.length,of:S.n,pts,max,fx:1,p:pct,g,v:S.viol,vl:S.vlog,e:S.end||'ok',d:ds,lv:S.lvl,tp});
+ const code=enc({ts:Date.now(),n:S.name,c:S.cls,s:S.subj,tt:S.top||'all',m:S.mode,q:S.ans.length,of:S.n,pts,max,fx:1,tm:S.ans.map(a=>a.s||0),tk:S.ans.map(a=>(a.to?'t':'')+(a.p===a.m?'+':a.p?'~':'-')).join(' '),p:pct,g,v:S.viol,vl:S.vlog,e:S.end||'ok',d:ds,lv:S.lvl,tp});
  S.code=code;
  {const k=S.top||'all',r=LS.get(DK(k))||{};LS.set(DK(k),{...r,n:S.name,c:S.cls,d:ds,code})}
  show('vRes');
  $('rGrade').textContent=g;
  $('rTitle').textContent=S.name+', ваша оцінка: '+g+' з 12';
  $('rSub').textContent=endWhy+' · '+topName(S.top);
- $('rStats').innerHTML=['Бали: '+pts+' з '+max,pct+'%','Завдань: '+S.ans.length+' з '+S.n,'Досягнутий рівень: '+LV[S.lvl],'Порушення: '+S.viol].map(x=>'<span class="pill">'+esc(x)+'</span>').join('');
+ $('rStats').innerHTML=['Бали: '+pts+' з '+max,pct+'%','Завдань: '+S.ans.length+' з '+S.n,'Досягнутий рівень: '+LV[S.lvl],'Порушення: '+S.viol,'Середній час на завдання: '+(S.ans.length?mmss(S.ans.reduce((a,x)=>a+(x.s||0),0)/S.ans.length):'—')].map(x=>'<span class="pill">'+esc(x)+'</span>').join('');
  const tl=Object.entries(tp).map(([t,v])=>[t,v[0]/v[1]]).sort((a,b)=>a[1]-b[1]);
  $('rBars').innerHTML=tl.map(([t,f])=>'<div class="bar"><span>'+esc(T[t])+'</span><span>'+Math.round(f*100)+'%</span><div class="tr"><i style="width:'+Math.max(3,f*100)+'%;background:'+(f>=.75?'var(--ok)':f>=.5?'var(--sun)':'var(--bad)')+'"></i></div></div>').join('');
  const weak=tl.filter(x=>x[1]<.6).map(x=>T[x[0]]);
  $('rRec').textContent=weak.length?'Варто повторити: '+weak.join('; ')+'. Наступного разу в персональному режимі ці теми траплятимуться частіше.':'Чудово! Наступного разу персональний режим почне зі складніших завдань.';
  $('rCode').value=code;
  $('rRev').innerHTML=S.ans.map((a,i)=>{const q=B[a.id],c=a.p===a.m?'':a.p===0?' w':' p';
-  return '<div class="rv'+c+'"><p><b>'+(i+1)+'.</b> '+(q.src?'<i>'+esc(q.src)+'</i> ':'')+esc(q.q)+'</p><div class="m">Ваша відповідь: '+esc(answerText(q,a.r))+'</div>'+(a.p<a.m?'<div class="m">Правильно: '+esc(rightText(q))+'</div>':'')+'<div class="m">Бали: '+a.p+' / '+a.m+' · '+esc(LV[q.l])+'</div></div>'}).join('')||'<p class="note">Немає відповідей.</p>';
+  return '<div class="rv'+c+'"><p><b>'+(i+1)+'.</b> '+(q.src?'<i>'+esc(q.src)+'</i> ':'')+esc(q.q)+'</p><div class="m">Ваша відповідь: '+esc(answerText(q,a.r))+'</div>'+(a.p<a.m?'<div class="m">Правильно: '+esc(rightText(q))+'</div>':'')+'<div class="m">Бали: '+a.p+' / '+a.m+' · '+esc(LV[q.l])+(a.s!=null?' · Час: '+mmss(a.s)+(a.to?' (ліміт вичерпано)':''):'')+'</div></div>'}).join('')||'<p class="note">Немає відповідей.</p>';
  window.scrollTo(0,0);
 }
 async function copy(text,btn){
@@ -605,6 +620,11 @@ $('again').addEventListener('click',()=>{S=null;show('vStart');drawTopics();weak
 
 /* ===== Панель учителя ===== */
 let rows=[];
+const tInfo=r=>{if(!Array.isArray(r.tm)||!r.tm.length)return{h:'—',sus:0,to:0,avg:''};const k=String(r.tk||'').split(' '),srt=[...r.tm].sort((a,b)=>a-b),med=srt[Math.floor(srt.length/2)]||0,thr=Math.max(45,med*2);
+ let sus=0,to=0;const items=r.tm.map((t,i)=>{const f=k[i]||'',ok=f.includes('+'),x=f.includes('t');if(x)to++;const s=ok&&!x&&t>=thr;if(s)sus++;return '<span'+(s?' class="sus"':'')+'>'+(i+1)+'. '+mmss(t)+(ok?' ✓':f.includes('~')?' ±':' ✗')+(x?' ⌛':'')+'</span>'});
+ const avg=mmss(r.tm.reduce((a,b)=>a+b,0)/r.tm.length);
+ return{sus,to,avg,h:'<div class="tm">сер. '+avg+(sus?'<br><span class="sus">довгі паузи з правильною відповіддю: '+sus+'</span>':'')+(to?'<br>ліміт вичерпано: '+to:'')+'<details><summary>по завданнях</summary>'+items.join('<br>')+'</details></div>'}};
+
 $('toTeacher').addEventListener('click',()=>show('vTeach'));
 $('tBack').addEventListener('click',()=>show('vStart'));
 $('tGo').addEventListener('click',()=>{
@@ -617,13 +637,13 @@ $('tGo').addEventListener('click',()=>{
  const first={};[...rows].sort((a,b)=>(a.ts||0)-(b.ts||0)).forEach(r=>{const k=nk(r);if(first[k])r.rep=true;else first[k]=r});
  rows.sort((a,b)=>String(a.c).localeCompare(String(b.c))||String(a.n).localeCompare(String(b.n))||(a.ts||0)-(b.ts||0));
  const okr=rows.filter(r=>r.ok&&!r.rep),avg=okr.length?(okr.reduce((a,r)=>a+r.g,0)/okr.length).toFixed(1):'—';
- $('tSum').innerHTML=['Робіт: '+rows.length,'Повторних спроб: '+rows.filter(r=>r.rep).length,'Середня оцінка: '+avg,'З порушеннями: '+rows.filter(r=>r.v>0).length].map(x=>'<span class="pill">'+esc(x)+'</span>').join('');
+ $('tSum').innerHTML=['Робіт: '+rows.length,'Повторних спроб: '+rows.filter(r=>r.rep).length,'Середня оцінка: '+avg,'З порушеннями: '+rows.filter(r=>r.v>0).length,'З підозрілими паузами: '+rows.filter(r=>tInfo(r).sus>0).length].map(x=>'<span class="pill">'+esc(x)+'</span>').join('');
  const weakOf=r=>Object.entries(r.tp||{}).filter(([t,v])=>v[1]&&v[0]/v[1]<.6).map(([t])=>T[t]||t).join('; ');
- $('tTab').innerHTML='<thead><tr><th>Учень</th><th>Клас</th><th>Тема</th><th>Оцінка</th><th>%</th><th>Порушення</th><th>Слабкі теми</th><th>Дата</th></tr></thead><tbody>'+rows.map(r=>'<tr><td>'+esc(r.n)+(r.ok?'':' <span class="bad">(код змінено)</span>')+(r.rep?' <span class="bad">(повторна спроба — не зараховується)</span>':'')+'</td><td>'+esc(r.c)+'</td><td>'+esc(topName(r.tt))+'</td><td><b>'+esc(r.g)+'</b>'+(r.fixd&&r.og!=r.g?'<br><small class="bad">перераховано (було '+esc(r.og)+'): виконано '+esc(r.q)+' з '+esc(r.of)+'</small>':(r.q<r.of?'<br><small>виконано '+esc(r.q)+' з '+esc(r.of)+'</small>':''))+'</td><td>'+esc(r.p)+'%</td><td'+(r.v?' class="bad"':'')+'>'+esc(r.v)+(r.e==='viol'?' (автозавершено)':'')+'</td><td>'+esc(weakOf(r))+'</td><td>'+esc(r.d)+'</td></tr>').join('')+'</tbody>';
+ $('tTab').innerHTML='<thead><tr><th>Учень</th><th>Клас</th><th>Тема</th><th>Оцінка</th><th>%</th><th>Порушення</th><th>Час</th><th>Слабкі теми</th><th>Дата</th></tr></thead><tbody>'+rows.map(r=>'<tr><td>'+esc(r.n)+(r.ok?'':' <span class="bad">(код змінено)</span>')+(r.rep?' <span class="bad">(повторна спроба — не зараховується)</span>':'')+'</td><td>'+esc(r.c)+'</td><td>'+esc(topName(r.tt))+'</td><td><b>'+esc(r.g)+'</b>'+(r.fixd&&r.og!=r.g?'<br><small class="bad">перераховано (було '+esc(r.og)+'): виконано '+esc(r.q)+' з '+esc(r.of)+'</small>':(r.q<r.of?'<br><small>виконано '+esc(r.q)+' з '+esc(r.of)+'</small>':''))+'</td><td>'+esc(r.p)+'%</td><td'+(r.v?' class="bad"':'')+'>'+esc(r.v)+(r.e==='viol'?' (автозавершено)':'')+'</td><td>'+tInfo(r).h+'</td><td>'+esc(weakOf(r))+'</td><td>'+esc(r.d)+'</td></tr>').join('')+'</tbody>';
 });
 $('tCsv').addEventListener('click',e=>{
  if(!rows.length)return;
- const tsv=[['Учень','Клас','Тема','Оцінка','%','Бали','Порушення','Дійсний код','Спроба','Дата'].join('\t'),...rows.map(r=>[r.n,r.c,topName(r.tt),r.g,r.p,r.pts+'/'+r.max,r.v,r.ok?'так':'ні',r.rep?'повторна':'перша',r.d].join('\t'))].join('\n');
+ const tsv=[['Учень','Клас','Тема','Оцінка','%','Бали','Порушення','Сер. час','Підозрілі паузи','Дійсний код','Спроба','Дата'].join('\t'),...rows.map(r=>[r.n,r.c,topName(r.tt),r.g,r.p,r.pts+'/'+r.max,r.v,tInfo(r).avg,tInfo(r).sus,r.ok?'так':'ні',r.rep?'повторна':'перша',r.d].join('\t'))].join('\n');
  copy(tsv,e.currentTarget);
 });
 
